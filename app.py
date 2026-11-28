@@ -6,6 +6,12 @@ from flask import Flask, request, jsonify, render_template, url_for as flask_url
 from flask_wtf.csrf import CSRFProtect, CSRFError
 from sqlalchemy import inspect
 
+try:
+    from flask_compress import Compress
+    compress = Compress()
+except ImportError:
+    compress = None
+
 csrf = CSRFProtect()
 
 from config import Config
@@ -25,6 +31,8 @@ def create_app(config_class=Config) -> Flask:
     db.init_app(app)
     init_oauth(app)
     csrf.init_app(app)
+    if compress is not None:
+        compress.init_app(app)
 
     app.config["RATELIMIT_STORAGE_URI"] = app.config["RATELIMIT_STORAGE_URL"]
     limiter.init_app(app)
@@ -151,15 +159,22 @@ def create_app(config_class=Config) -> Flask:
             }
         }
 
+    _static_mtime_cache: dict[str, int] = {}
+
     @app.context_processor
     def override_url_for():
         def versioned_url_for(endpoint, **values):
             if endpoint == "static":
                 filename = values.get("filename", None)
                 if filename:
-                    file_path = os.path.join(app.static_folder, filename)
-                    if os.path.exists(file_path):
-                        values["v"] = int(os.stat(file_path).st_mtime)
+                    if not app.debug and filename in _static_mtime_cache:
+                        values["v"] = _static_mtime_cache[filename]
+                    else:
+                        file_path = os.path.join(app.static_folder, filename)
+                        if os.path.exists(file_path):
+                            mtime = int(os.stat(file_path).st_mtime)
+                            _static_mtime_cache[filename] = mtime
+                            values["v"] = mtime
             return flask_url_for(endpoint, **values)
         return dict(url_for=versioned_url_for)
 

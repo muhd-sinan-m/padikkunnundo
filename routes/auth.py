@@ -140,16 +140,19 @@ def _decode_sso_jwt(token: str) -> dict | None:
 
 
 def get_current_user() -> User | None:
-    token = request.cookies.get("session_token")
+    req = request._get_current_object()
+    if hasattr(req, "_current_user_cached"):
+        return req._current_user_cached
+    user = None
+    token = req.cookies.get("session_token")
     if token:
         payload = _decode_jwt(token)
         if payload:
-            user = db.session.get(User, int(payload["sub"]))
-            if user is not None:
-                if user.is_blocked:
-                    return None
-                return user
-    return None
+            candidate = db.session.get(User, int(payload["sub"]))
+            if candidate is not None and not candidate.is_blocked:
+                user = candidate
+    req._current_user_cached = user
+    return user
 
 
 def is_social_crawler() -> bool:
