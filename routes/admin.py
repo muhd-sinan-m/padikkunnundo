@@ -308,6 +308,7 @@ def admin_user_delete(user_id: int):
     Mark.query.filter_by(user_id=user_id).delete(synchronize_session=False)
     Enrollment.query.filter_by(user_id=user_id).delete(synchronize_session=False)
     AnnouncementRead.query.filter_by(user_id=user_id).delete(synchronize_session=False)
+    Feedback.query.filter_by(user_id=user_id).delete(synchronize_session=False)
     db.session.delete(user)
     db.session.commit()
 
@@ -620,14 +621,9 @@ def admin_user_electives(user_id: int):
         elective_group = "spec_3_4"
         group_label = "Specialisation Elective (Sem 3–4)"
         can_change = True
-    elif sem == 5:
+    elif sem in (5, 6):
         elective_group = "pe_5"
-        group_label = "Professional Elective (Sem 5)"
-        can_change = True
-    elif sem == 6:
-        # Sem 6 typically continues pe_5 specialisation; allow change.
-        elective_group = "pe_5"
-        group_label = "Professional Elective (Sem 6)"
+        group_label = f"Professional Elective (Sem {sem})"
         can_change = True
     else:
         elective_group = None
@@ -637,12 +633,21 @@ def admin_user_electives(user_id: int):
     # All available subjects in this elective group (across the relevant semester)
     available_subjects: list[Subject] = []
     if elective_group:
-        available_subjects = (
-            Subject.query
-            .filter_by(is_elective=True, elective_group=elective_group, is_active=True)
-            .order_by(Subject.subject_name.asc())
-            .all()
-        )
+        if sem in (5, 6):
+            available_subjects = (
+                Subject.query
+                .filter(Subject.is_elective == True, Subject.elective_group.like("pe_%"), Subject.is_active == True)
+                .filter((Subject.semester == sem) | (Subject.semester == 5))
+                .order_by(Subject.semester.desc(), Subject.subject_name.asc())
+                .all()
+            )
+        else:
+            available_subjects = (
+                Subject.query
+                .filter_by(is_elective=True, elective_group=elective_group, is_active=True)
+                .order_by(Subject.subject_name.asc())
+                .all()
+            )
 
     # Current elective enrollments for this student — joinedload avoids lazy N+1
     current_elective_enrollments: list[Enrollment] = []
@@ -651,7 +656,7 @@ def admin_user_electives(user_id: int):
             Enrollment.query
             .filter_by(user_id=user.id, semester=sem)
             .join(Subject)
-            .filter(Subject.is_elective == True, Subject.elective_group == elective_group)
+            .filter(Subject.is_elective == True, Subject.elective_group.like("pe_%") if sem in (5, 6) else Subject.elective_group == elective_group)
             .options(joinedload(Enrollment.subject))
             .all()
         )
@@ -661,7 +666,7 @@ def admin_user_electives(user_id: int):
             flash("Elective changes are only allowed for Semester 3 and above.", "error")
             return redirect(url_for("admin.admin_user_electives", user_id=user_id))
 
-        if elective_group == "pe_5":
+        if sem in (5, 6):
             # Sem 5/6: expect exactly 3 elective IDs
             new_ids_raw = request.form.getlist("elective_subject_ids")
             try:
@@ -674,22 +679,22 @@ def admin_user_electives(user_id: int):
                 flash("Please select exactly 3 professional electives.", "error")
                 return redirect(url_for("admin.admin_user_electives", user_id=user_id))
 
-            # Verify all IDs are valid pe_5 subjects
+            # Verify all IDs are valid professional elective subjects
             valid_subjects = Subject.query.filter(
                 Subject.subject_id.in_(new_ids),
-                Subject.elective_group == "pe_5",
+                Subject.elective_group.like("pe_%"),
                 Subject.is_elective == True,
             ).all()
             if len(valid_subjects) != 3:
                 flash("One or more selected subjects are invalid.", "error")
                 return redirect(url_for("admin.admin_user_electives", user_id=user_id))
 
-            # Remove old pe_5 elective enrollments + marks
+            # Remove old professional elective enrollments + marks
             old_enrs = (
                 Enrollment.query
                 .filter_by(user_id=user.id, semester=sem)
                 .join(Subject)
-                .filter(Subject.is_elective == True, Subject.elective_group == "pe_5")
+                .filter(Subject.is_elective == True, Subject.elective_group.like("pe_%"))
                 .all()
             )
             for enr in old_enrs:
@@ -755,7 +760,7 @@ def admin_user_electives(user_id: int):
     )
 
 
-def _do_rollover_user(user: User) -> None:
+def _do_rollover_user(user: User, core_subjects_cache: dict[int, list[Subject]] | None = None) -> None:
     """
     Smart rollover for one student.
 
@@ -791,10 +796,15 @@ def _do_rollover_user(user: User) -> None:
 
     user.semester = new_sem
 
-    # Enroll in all core subjects for the new semester
-    core_subjects = Subject.query.filter_by(
-        semester=new_sem, is_elective=False, is_active=True
-    ).all()
+    # Enroll in all core subjects for the new semester (cached per semester to avoid N+1 queries in bulk rollover)
+    if core_subjects_cache is not None and new_sem in core_subjects_cache:
+        core_subjects = core_subjects_cache[new_sem]
+    else:
+        core_subjects = Subject.query.filter_by(
+            semester=new_sem, is_elective=False, is_active=True
+        ).all()
+        if core_subjects_cache is not None:
+            core_subjects_cache[new_sem] = core_subjects
 
     # Batch-load existing enrollment subject_ids to avoid N+1 existence checks
     # (was: 1 query per core subject inside the loop)
@@ -872,7 +882,8 @@ def _do_rollover_user(user: User) -> None:
                 ))
                 db.session.add(Mark(user_id=user.id, subject_id=target_subj_id))
                 existing_subject_ids.add(target_subj_id)  # keep set in sync
-        user.is_onboarded = True
+        # Force rollover onboarding page for all rolled-over students
+        user.is_onboarded = False
 
 
 
@@ -956,9 +967,10 @@ def admin_rollover_confirm():
         users = User.query.filter(User.semester.isnot(None)).all()
 
     count = 0
+    core_cache: dict[int, list[Subject]] = {}
     for u in users:
         if u.semester is not None and int(u.semester) < 6:
-            _do_rollover_user(u)
+            _do_rollover_user(u, core_subjects_cache=core_cache)
             count += 1
 
     db.session.commit()

@@ -45,12 +45,24 @@ function invalidateSubjectsCache() {
   sessionStorage.removeItem(ME_CACHE_KEY);
 }
 
+function _getMetaSemester() {
+  const el = document.querySelector('meta[name="user-semester"]');
+  return el && el.content ? parseInt(el.content, 10) : null;
+}
+
 async function getMe() {
+  const expectedSem = _getMetaSemester();
   const cached = sessionStorage.getItem(ME_CACHE_KEY);
   if (cached) {
     try {
-      return JSON.parse(cached);
-    } catch (e) {}
+      const parsed = JSON.parse(cached);
+      if (expectedSem == null || parsed.semester === expectedSem) {
+        return parsed;
+      }
+      invalidateSubjectsCache();
+    } catch (e) {
+      invalidateSubjectsCache();
+    }
   }
   const data = await api('/api/me');
   if (data) sessionStorage.setItem(ME_CACHE_KEY, JSON.stringify(data));
@@ -58,15 +70,29 @@ async function getMe() {
 }
 
 async function getSubjects() {
+  const expectedSem = _getMetaSemester();
   const cached = sessionStorage.getItem(SUBJECTS_CACHE_KEY);
   if (cached) {
     try {
-      return JSON.parse(cached);
-    } catch (e) {}
+      const parsed = JSON.parse(cached);
+      if (!parsed.needs_onboarding && (expectedSem == null || parsed.semester === expectedSem)) {
+        return parsed;
+      }
+      invalidateSubjectsCache();
+    } catch (e) {
+      invalidateSubjectsCache();
+    }
   }
 
   const data = await api('/api/subjects');
   if (data) {
+    if (data.needs_onboarding) {
+      invalidateSubjectsCache();
+      if (!window.location.pathname.includes('onboarding')) {
+        window.location.href = '/rollover-onboarding';
+      }
+      return data;
+    }
     sessionStorage.setItem(SUBJECTS_CACHE_KEY, JSON.stringify(data));
   }
   return data;

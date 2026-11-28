@@ -148,6 +148,7 @@
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script>
 /* Onboarding page — Section 4.5 enrollment flow */
+try { sessionStorage.clear(); } catch (e) {}
 
 const semesterSelect  = document.getElementById('semester-select');
 const electiveSection = document.getElementById('elective-section');
@@ -295,24 +296,40 @@ async function loadProfessionalElectives(semester) {
   };
 
   data.electives.forEach(el => {
+    const eg = (el.elective_group || '').toLowerCase();
     const n = (el.subject_name || '').toLowerCase();
 
+    // 1. Group by elective_group code if explicitly configured via Admin Panel
+    if (eg.endsWith('_g1') || eg.endsWith('group_1') || eg === 'pe_6_1' || eg === 'pe_5_1') {
+      groups.g1.push(el);
+      return;
+    }
+    if (eg.endsWith('_g2') || eg.endsWith('group_2') || eg === 'pe_6_2' || eg === 'pe_5_2') {
+      groups.g2.push(el);
+      return;
+    }
+    if (eg.endsWith('_g3') || eg.endsWith('group_3') || eg === 'pe_6_3' || eg === 'pe_5_3') {
+      groups.g3.push(el);
+      return;
+    }
+
+    // 2. Name-based heuristic fallback
     const isDs = n.includes('introduction to data science');
     const isDeep = n.includes('introduction to deep learning') || n.includes('deep learning');
     const isEth = n.includes('ethical hacking');
     const isPythonWeb = n.includes('web development with python') || n.includes('django') || n.includes('flask');
 
-    const isTimeSeries = n.includes('time series analysis');
-    const isDigitalImage = n.includes('digital image processing');
+    const isTimeSeries = n.includes('time series analysis') || n.includes('time series');
+    const isDigitalImage = n.includes('digital image processing') || n.includes('digital image');
     const isCloud = n.includes('cloud security');
     const isDartFlutter = n.includes('dart') || n.includes('flutter');
 
     const isMl = n.includes('machine learning');
-    const isNlp = n.includes('natural language processing');
+    const isNlp = n.includes('natural language processing') || n.includes('natural language');
     const isIot = n.includes('iot security');
     const isReact = n.includes('react.js') || n.includes('react');
 
-    if (isDs || isDeep || isEth || isPythonWeb) groups.g1.push(el);
+    if (isDs || isDeep || isEth || isPythonWeb || n.includes('predictive analysis')) groups.g1.push(el);
     else if (isTimeSeries || isDigitalImage || isCloud || isDartFlutter) groups.g2.push(el);
     else if (isMl || isNlp || isIot || isReact) groups.g3.push(el);
     else groups.g1.push(el); // safe fallback

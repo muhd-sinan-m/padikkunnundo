@@ -49,15 +49,19 @@
 
         {% set sem = user.semester %}
 
-        {# ── Sem 3 or 4: spec_3_4 single dropdown ── #}
-        {% if sem in (3, 4) %}
+        {# ── Sem 2 (Language) or Sem 3/4 (spec_3_4) single dropdown ── #}
+        {% if sem in (2, 3, 4) %}
         <div class="form-group" id="spec-section">
-          <label class="form-label" for="elective-select">Specialization Elective</label>
+          <label class="form-label" for="elective-select">
+            {% if sem == 2 %}Language Elective{% else %}Specialization Elective{% endif %}
+          </label>
           <select class="form-select" id="elective-select">
             <option value="" disabled selected>Loading electives&#8230;</option>
           </select>
           <p class="elective-note">
-            {% if sem == 3 %}
+            {% if sem == 2 %}
+              Confirm or update your language elective for Semester 2.
+            {% elif sem == 3 %}
               You can update your specialization choice again when Semester 4 begins.
             {% else %}
               You can continue with your Semester 3 specialization or choose a different one.
@@ -138,6 +142,7 @@
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script>
 /* ── Rollover onboarding JS ─────────────────────────────────────────────── */
+try { sessionStorage.clear(); } catch (e) {}
 
 const sem       = parseInt(document.getElementById('r-semester').value);
 const course    = document.getElementById('r-course').value;
@@ -150,8 +155,8 @@ function showError(msg) {
   formError.style.display = 'block';
 }
 
-/* ── Sem 3 / 4 — spec_3_4 single dropdown ─────────────────────────────── */
-{% if user.semester in (3, 4) %}
+/* ── Sem 2 / 3 / 4 — single dropdown ─────────────────────────────── */
+{% if user.semester in (2, 3, 4) %}
 (async function loadSpec() {
   const sel = document.getElementById('elective-select');
   enrollBtn.disabled = true;
@@ -231,8 +236,7 @@ function updatePeCounter() {
   enrollBtn.disabled    = true;
   enrollBtn.textContent = 'Loading\u2026';
 
-  // pe_5 subjects are stored with semester=5 in the database
-  const data = await api('/api/electives/5');
+  const data = await api('/api/electives/' + sem);
   if (!data || !data.electives || !data.electives.length) {
     showError('Could not load professional electives. Please try refreshing.');
     return;
@@ -240,10 +244,27 @@ function updatePeCounter() {
 
   const groups = { g1: [], g2: [], g3: [] };
   data.electives.forEach(el => {
+    const eg = (el.elective_group || '').toLowerCase();
     const n = (el.subject_name || '').toLowerCase();
+
+    // 1. Group by elective_group code if explicitly set via Admin Panel
+    if (eg.endsWith('_g1') || eg.endsWith('group_1') || eg === 'pe_6_1' || eg === 'pe_5_1') {
+      groups.g1.push(el);
+      return;
+    }
+    if (eg.endsWith('_g2') || eg.endsWith('group_2') || eg === 'pe_6_2' || eg === 'pe_5_2') {
+      groups.g2.push(el);
+      return;
+    }
+    if (eg.endsWith('_g3') || eg.endsWith('group_3') || eg === 'pe_6_3' || eg === 'pe_5_3') {
+      groups.g3.push(el);
+      return;
+    }
+
+    // 2. Substring matching fallback for existing subjects
     if (n.includes('introduction to data science') || n.includes('deep learning') ||
         n.includes('ethical hacking') || n.includes('django') || n.includes('flask') ||
-        n.includes('web development with python')) {
+        n.includes('web development with python') || n.includes('predictive analysis')) {
       groups.g1.push(el);
     } else if (n.includes('time series') || n.includes('digital image') ||
                n.includes('cloud security') || n.includes('dart') || n.includes('flutter')) {

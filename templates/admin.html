@@ -1553,12 +1553,28 @@
           </div>
 
           <div class="form-group" id="add_elective_group_row" style="display:none;">
-            <label class="form-label">Elective Group</label>
+            <label class="form-label">Elective Group / Specialisation</label>
             <select name="elective_group" class="form-select">
-              <option value="lang_1_2">lang_1_2 — Language Elective (Sem 1–2)</option>
-              <option value="spec_3_4">spec_3_4 — Specialisation Elective (Sem 3–4)</option>
-              <option value="pe_5">pe_5 — Professional Elective (Sem 5–6)</option>
+              <optgroup label="Languages & Sem 3–4 Electives">
+                <option value="lang_1_2">lang_1_2 — Language Elective (Sem 1–2)</option>
+                <option value="spec_3_4">spec_3_4 — Specialisation Elective (Sem 3–4)</option>
+              </optgroup>
+              <optgroup label="Semester 5 Professional Electives (Pick 3)">
+                <option value="pe_5">pe_5 — Professional Elective (Sem 5 General)</option>
+                <option value="pe_5_g1">pe_5_g1 — Specialisation Group 1 (Sem 5)</option>
+                <option value="pe_5_g2">pe_5_g2 — Specialisation Group 2 (Sem 5)</option>
+                <option value="pe_5_g3">pe_5_g3 — Specialisation Group 3 (Sem 5)</option>
+              </optgroup>
+              <optgroup label="Semester 6 Professional Electives (Pick 3)">
+                <option value="pe_6">pe_6 — Professional Elective (Sem 6 General)</option>
+                <option value="pe_6_g1">pe_6_g1 — Specialisation Group 1 (Sem 6)</option>
+                <option value="pe_6_g2">pe_6_g2 — Specialisation Group 2 (Sem 6)</option>
+                <option value="pe_6_g3">pe_6_g3 — Specialisation Group 3 (Sem 6)</option>
+              </optgroup>
             </select>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:6px;line-height:1.5;">
+              <strong>Grouping Subjects into Specialisations:</strong> In Sem 5 and Sem 6, students select exactly 3 professional electives (one each from Group 1, Group 2, and Group 3). Assign your 3 specialisation subjects to <code>pe_6_g1</code>, <code>pe_6_g2</code>, and <code>pe_6_g3</code> (or <code>pe_5</code> for Sem 5) so they populate the 3 specialisation columns on the student dashboard.
+            </div>
           </div>
 
           <button class="btn-primary" type="submit">Add</button>
@@ -1594,15 +1610,38 @@
 
           <div class="form-group" id="edit_elective_group_row"
             style="display:{% if subject.is_elective %}block{% else %}none{% endif %};">
-            <label class="form-label">Elective Group</label>
+            <label class="form-label">Elective Group / Specialisation</label>
             <select name="elective_group" class="form-select">
-              <option value="lang_1_2" {% if subject.elective_group == 'lang_1_2' %}selected{% endif %}>
-                lang_1_2 — Language Elective (Sem 1–2)</option>
-              <option value="spec_3_4" {% if subject.elective_group == 'spec_3_4' %}selected{% endif %}>
-                spec_3_4 — Specialisation Elective (Sem 3–4)</option>
-              <option value="pe_5" {% if subject.elective_group == 'pe_5' %}selected{% endif %}>
-                pe_5 — Professional Elective (Sem 5–6)</option>
+              <optgroup label="Languages & Sem 3–4 Electives">
+                <option value="lang_1_2" {% if subject.elective_group == 'lang_1_2' %}selected{% endif %}>
+                  lang_1_2 — Language Elective (Sem 1–2)</option>
+                <option value="spec_3_4" {% if subject.elective_group == 'spec_3_4' %}selected{% endif %}>
+                  spec_3_4 — Specialisation Elective (Sem 3–4)</option>
+              </optgroup>
+              <optgroup label="Semester 5 Professional Electives (Pick 3)">
+                <option value="pe_5" {% if subject.elective_group == 'pe_5' %}selected{% endif %}>
+                  pe_5 — Professional Elective (Sem 5 General)</option>
+                <option value="pe_5_g1" {% if subject.elective_group == 'pe_5_g1' %}selected{% endif %}>
+                  pe_5_g1 — Specialisation Group 1 (Sem 5)</option>
+                <option value="pe_5_g2" {% if subject.elective_group == 'pe_5_g2' %}selected{% endif %}>
+                  pe_5_g2 — Specialisation Group 2 (Sem 5)</option>
+                <option value="pe_5_g3" {% if subject.elective_group == 'pe_5_g3' %}selected{% endif %}>
+                  pe_5_g3 — Specialisation Group 3 (Sem 5)</option>
+              </optgroup>
+              <optgroup label="Semester 6 Professional Electives (Pick 3)">
+                <option value="pe_6" {% if subject.elective_group == 'pe_6' %}selected{% endif %}>
+                  pe_6 — Professional Elective (Sem 6 General)</option>
+                <option value="pe_6_g1" {% if subject.elective_group == 'pe_6_g1' %}selected{% endif %}>
+                  pe_6_g1 — Specialisation Group 1 (Sem 6)</option>
+                <option value="pe_6_g2" {% if subject.elective_group == 'pe_6_g2' %}selected{% endif %}>
+                  pe_6_g2 — Specialisation Group 2 (Sem 6)</option>
+                <option value="pe_6_g3" {% if subject.elective_group == 'pe_6_g3' %}selected{% endif %}>
+                  pe_6_g3 — Specialisation Group 3 (Sem 6)</option>
+              </optgroup>
             </select>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:6px;line-height:1.5;">
+              <strong>Grouping Subjects into Specialisations:</strong> In Sem 5 and Sem 6, students select exactly 3 professional electives (one each from Group 1, Group 2, and Group 3). Assign your 3 specialisation subjects to <code>pe_6_g1</code>, <code>pe_6_g2</code>, and <code>pe_6_g3</code> (or <code>pe_5</code> for Sem 5) so they populate the 3 specialisation columns on the student dashboard.
+            </div>
           </div>
 
           <button class="btn-primary" type="submit">Save</button>

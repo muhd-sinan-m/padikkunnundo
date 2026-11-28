@@ -6,6 +6,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token() }}">
+  <meta name="user-semester" content="{{ user.semester if user and user.semester is not none else '' }}">
   <title>{% block title %}padikkunnundo.app{% endblock %}</title>
   <meta name="description"
     content="{% block description %}Personal academic companion for Marian College Kuttikkanam students.{% endblock %}">

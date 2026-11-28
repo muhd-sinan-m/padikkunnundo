@@ -111,7 +111,7 @@ def enroll():
 
         subjects = Subject.query.filter(
             Subject.subject_id.in_(elective_subject_ids),
-            Subject.elective_group == 'pe_5',
+            Subject.elective_group.like("pe_%"),
             Subject.is_elective == True,
         ).all()
 
@@ -132,6 +132,18 @@ def enroll():
         if elective_subject_id:
             elective = db.session.get(Subject, elective_subject_id)
             if elective and elective.is_elective:
+                # Remove any other elective in this same semester (e.g., carried-forward Sem 2 language)
+                other_enrs = (
+                    Enrollment.query
+                    .filter_by(user_id=user.id, semester=semester)
+                    .join(Subject)
+                    .filter(Subject.is_elective == True, Subject.subject_id != elective.subject_id)
+                    .all()
+                )
+                for old_enr in other_enrs:
+                    Mark.query.filter_by(user_id=user.id, subject_id=old_enr.subject_id).delete(synchronize_session=False)
+                    db.session.delete(old_enr)
+
                 if elective.subject_id not in existing_subject_ids:
                     db.session.add(Enrollment(
                         user_id=user.id,
@@ -214,6 +226,15 @@ def electives(semester: int):
     subjects = Subject.query.filter_by(
         semester=semester, is_elective=True
     ).all()
+    # If semester 6 has fewer than 3 electives, merge with semester 5 electives
+    # so the 3-group professional elective picker remains functional
+    if semester == 6 and len(subjects) < 3:
+        sem5_electives = Subject.query.filter_by(semester=5, is_elective=True).all()
+        seen_ids = {s.subject_id for s in subjects}
+        for s in sem5_electives:
+            if s.subject_id not in seen_ids:
+                subjects.append(s)
+
     return jsonify({"electives": [s.to_dict() for s in subjects]})
 
 

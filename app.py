@@ -90,8 +90,11 @@ def create_app(config_class=Config) -> Flask:
         if request.path.startswith("/static/"):
             if not app.debug:
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        elif not app.debug:
-            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        else:
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            if not app.debug:
+                response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
         return response
 
