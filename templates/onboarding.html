@@ -106,7 +106,7 @@
                 </div>
               </div>
 
-              <div class="pe-col">
+              <div class="pe-col" id="pe-group-3-col">
                 <div class="pe-specialization">Specialization Group 3</div>
                 <div class="pe-option-list">
                   <select class="form-select" id="pe-group-3-select">
@@ -180,7 +180,7 @@ const formError       = document.getElementById('form-error');
     enrollBtn.textContent = 'Loading…';
 
     // Reset form state
-    if (sem === 5) {
+    if (sem === 5 || sem === 6) {
       resetPeSelection();
     }
 
@@ -196,8 +196,8 @@ const formError       = document.getElementById('form-error');
       carryoverSection.style.display = 'block';
       enrollBtn.disabled = false;
       enrollBtn.textContent = 'Set up my dashboard →';
-    } else if (sem === 5) {
-      await loadProfessionalElectives(5);
+    } else if (sem === 5 || sem === 6) {
+      await loadProfessionalElectives(sem);
       // Button gating handled by counter updates
     } else {
       enrollBtn.disabled = false;
@@ -253,12 +253,16 @@ function resetPeSelection() {
   setPeSubmitEnabled(false);
 }
 
+function getRequiredPeCount() {
+  return parseInt(semesterSelect.value) === 6 ? 2 : 3;
+}
+
 function updatePeCounter(selectedCount) {
   if (!peCounterEl) return;
 
-  const max = 3;
-  const exactlyThree = selectedCount === max;
-  if (exactlyThree) {
+  const max = getRequiredPeCount();
+  const done = selectedCount === max;
+  if (done) {
     peCounterEl.textContent = `✓ ${max} selected`;
     peCounterEl.style.color = 'var(--color-green)';
   } else {
@@ -268,21 +272,22 @@ function updatePeCounter(selectedCount) {
 }
 
 function setPeSubmitEnabled(enabled) {
+  const max = getRequiredPeCount();
   enrollBtn.disabled = !enabled;
-  enrollBtn.textContent = enabled ? 'Set up my dashboard →' : 'Select 3 electives to continue';
+  enrollBtn.textContent = enabled ? 'Set up my dashboard →' : `Select ${max} electives to continue`;
 }
 
 function getSelectedCountFromGroups() {
   const v1 = peGroup1Select ? peGroup1Select.value : '';
   const v2 = peGroup2Select ? peGroup2Select.value : '';
-  const v3 = peGroup3Select ? peGroup3Select.value : '';
+  const v3 = (getRequiredPeCount() === 3 && peGroup3Select) ? peGroup3Select.value : '';
   return [v1, v2, v3].filter(v => v).length;
 }
 
 function updatePeSelectionRulesForDropdowns() {
   const selectedCount = getSelectedCountFromGroups();
   updatePeCounter(selectedCount);
-  setPeSubmitEnabled(selectedCount === 3);
+  setPeSubmitEnabled(selectedCount === getRequiredPeCount());
 }
 
 async function loadProfessionalElectives(semester) {
@@ -354,6 +359,19 @@ async function loadProfessionalElectives(semester) {
     });
   }
 
+  const peGroup3Col = document.getElementById('pe-group-3-col');
+  const peNoteEl = document.getElementById('pe-note');
+  const peLabelEl = document.getElementById('pe-label');
+  if (parseInt(semester) === 6) {
+    if (peGroup3Col) peGroup3Col.style.display = 'none';
+    if (peNoteEl) peNoteEl.textContent = 'Choose exactly 2 electives: one from each specialization group.';
+    if (peLabelEl) peLabelEl.textContent = 'Professional Electives (Sem 6)';
+  } else {
+    if (peGroup3Col) peGroup3Col.style.display = '';
+    if (peNoteEl) peNoteEl.textContent = 'Choose exactly 3 electives: one from each specialization group.';
+    if (peLabelEl) peLabelEl.textContent = 'Professional Electives (Sem 5)';
+  }
+
   fillSelect(peGroup1Select, groups.g1, 'Select one from Group 1…');
   fillSelect(peGroup2Select, groups.g2, 'Select one from Group 2…');
   fillSelect(peGroup3Select, groups.g3, 'Select one from Group 3…');
@@ -380,16 +398,17 @@ form.addEventListener('submit', async (e) => {
 
   const sem = semester;
 
-  // Sem 5: collect 3 dropdown selections (one per specialization group)
-  if (sem === 5) {
+  // Sem 5 (3 groups) or Sem 6 (2 groups): collect dropdown selections
+  if (sem === 5 || sem === 6) {
+    const reqCount = sem === 6 ? 2 : 3;
     const v1 = peGroup1Select ? peGroup1Select.value : '';
     const v2 = peGroup2Select ? peGroup2Select.value : '';
-    const v3 = peGroup3Select ? peGroup3Select.value : '';
+    const v3 = (reqCount === 3 && peGroup3Select) ? peGroup3Select.value : '';
 
     const chosen = [v1, v2, v3].map(v => parseInt(v)).filter(v => !!v);
 
-    if (chosen.length !== 3) {
-      showError('Please select exactly 3 professional electives.');
+    if (chosen.length !== reqCount) {
+      showError(`Please select exactly ${reqCount} professional electives.`);
       return;
     }
 

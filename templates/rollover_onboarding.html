@@ -27,7 +27,7 @@
       <!-- Read-only course + semester display -->
       <div style="background:var(--bg-secondary);border:1.5px solid var(--border-color);
                   border-radius:14px;padding:14px 20px;display:flex;gap:28px;
-                  margin-bottom:calc(var(--spacing-lg) * 0.5);">
+                  margin-bottom:var(--spacing-lg);">
         <div>
           <div style="font-size:11px;font-weight:700;color:var(--text-secondary);
                       text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px;">Course</div>
@@ -38,9 +38,6 @@
                       text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px;">Semester</div>
           <div style="font-weight:800;font-size:15px;">Semester {{ user.semester }}</div>
         </div>
-      </div>
-      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:var(--spacing-lg);">
-        &#128274; Course and semester are set by your admin and cannot be changed here.
       </div>
 
       <form id="rollover-form" novalidate>
@@ -69,19 +66,19 @@
           </p>
         </div>
 
-        {# ── Sem 5 or 6: pe_5 three-group picker ── #}
+        {# ── Sem 5 (3 groups) or Sem 6 (2 groups) professional elective picker ── #}
         {% elif sem in (5, 6) %}
         <div id="pe-section" style="margin-bottom:var(--spacing-lg);">
           <label class="form-label">
             Professional Electives
             {% if sem == 6 %}
             <span style="font-size:11px;color:var(--text-secondary);font-weight:600;">
-              &mdash; you may change your Semester 5 selections
+              &mdash; select 1 from each of the 2 groups
             </span>
             {% endif %}
           </label>
           <div id="pe-counter" style="margin-top:var(--spacing-sm);font-weight:800;color:var(--text-secondary);">
-            0 of 3 selected
+            0 of {{ 2 if sem == 6 else 3 }} selected
           </div>
           <div class="pe-grid" id="pe-grid" style="margin-top:var(--spacing-md);">
             <div class="pe-col">
@@ -100,6 +97,7 @@
                 </select>
               </div>
             </div>
+            {% if sem == 5 %}
             <div class="pe-col">
               <div class="pe-specialization">Specialization Group 3</div>
               <div class="pe-option-list">
@@ -108,9 +106,10 @@
                 </select>
               </div>
             </div>
+            {% endif %}
           </div>
           <p class="elective-note" style="margin-top:var(--spacing-md);margin-bottom:0;">
-            Choose exactly 3 electives: one from each specialization group.
+            Choose exactly {{ 2 if sem == 6 else 3 }} electives: one from each specialization group.
           </p>
         </div>
 
@@ -212,24 +211,26 @@ form.addEventListener('submit', async (e) => {
 });
 {% endif %}
 
-/* ── Sem 5 / 6 — pe_5 three-group picker ──────────────────────────────── */
+/* ── Sem 5 (3 groups) / Sem 6 (2 groups) professional elective picker ───── */
 {% if user.semester in (5, 6) %}
+const requiredPeCount = (sem === 6) ? 2 : 3;
 const peCounterEl = document.getElementById('pe-counter');
 const peGroup1    = document.getElementById('pe-group-1-select');
 const peGroup2    = document.getElementById('pe-group-2-select');
 const peGroup3    = document.getElementById('pe-group-3-select');
 
 function updatePeCounter() {
-  const count = [peGroup1, peGroup2, peGroup3].filter(s => s && s.value).length;
-  const done  = count === 3;
+  const selects = (sem === 6) ? [peGroup1, peGroup2] : [peGroup1, peGroup2, peGroup3];
+  const count = selects.filter(s => s && s.value).length;
+  const done  = count === requiredPeCount;
   if (peCounterEl) {
-    peCounterEl.textContent = done ? '\u2713 3 selected' : count + ' of 3 selected';
+    peCounterEl.textContent = done ? `\u2713 ${requiredPeCount} selected` : `${count} of ${requiredPeCount} selected`;
     peCounterEl.style.color = done ? 'var(--color-green)' : 'var(--text-secondary)';
   }
   enrollBtn.disabled   = !done;
   enrollBtn.textContent = done
     ? 'Update my dashboard \u2192'
-    : 'Select 3 electives to continue';
+    : `Select ${requiredPeCount} electives to continue`;
 }
 
 (async function loadPe() {
@@ -295,7 +296,7 @@ function updatePeCounter() {
 
   fillSelect(peGroup1, groups.g1, 'Select one from Group 1\u2026');
   fillSelect(peGroup2, groups.g2, 'Select one from Group 2\u2026');
-  fillSelect(peGroup3, groups.g3, 'Select one from Group 3\u2026');
+  if (peGroup3) fillSelect(peGroup3, groups.g3, 'Select one from Group 3\u2026');
   updatePeCounter();
 })();
 
@@ -303,12 +304,13 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault();
   formError.style.display = 'none';
 
-  const chosen = [peGroup1, peGroup2, peGroup3]
+  const selects = (sem === 6) ? [peGroup1, peGroup2] : [peGroup1, peGroup2, peGroup3];
+  const chosen = selects
     .map(s => parseInt(s ? s.value : '') || null)
     .filter(Boolean);
 
-  if (chosen.length !== 3) {
-    showError('Please select exactly 3 professional electives.');
+  if (chosen.length !== requiredPeCount) {
+    showError(`Please select exactly ${requiredPeCount} professional electives.`);
     return;
   }
 

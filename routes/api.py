@@ -105,9 +105,10 @@ def enroll():
             existing_subject_ids.add(subject.subject_id)
 
     if int(semester) in (5, 6):
+        required_count = 2 if int(semester) == 6 else 3
         elective_subject_ids = elective_subject_ids or []
-        if not isinstance(elective_subject_ids, list) or len(elective_subject_ids) != 3:
-            return jsonify({"error": "Please select exactly 3 professional electives."}), 400
+        if not isinstance(elective_subject_ids, list) or len(elective_subject_ids) != required_count:
+            return jsonify({"error": f"Please select exactly {required_count} professional electives."}), 400
 
         subjects = Subject.query.filter(
             Subject.subject_id.in_(elective_subject_ids),
@@ -116,7 +117,7 @@ def enroll():
         ).all()
 
         valid_ids = {s.subject_id for s in subjects}
-        if len(valid_ids) != 3 or any(i not in valid_ids for i in elective_subject_ids):
+        if len(valid_ids) != required_count or any(i not in valid_ids for i in elective_subject_ids):
             return jsonify({"error": "Invalid professional elective selection."}), 400
 
         for elective in subjects:
@@ -224,16 +225,11 @@ def subjects():
 @login_required
 def electives(semester: int):
     subjects = Subject.query.filter_by(
-        semester=semester, is_elective=True
+        semester=semester, is_elective=True, is_active=True
     ).all()
-    # If semester 6 has fewer than 3 electives, merge with semester 5 electives
-    # so the 3-group professional elective picker remains functional
-    if semester == 6 and len(subjects) < 3:
-        sem5_electives = Subject.query.filter_by(semester=5, is_elective=True).all()
-        seen_ids = {s.subject_id for s in subjects}
-        for s in sem5_electives:
-            if s.subject_id not in seen_ids:
-                subjects.append(s)
+    # Fallback to semester 5 electives only if semester 6 has none configured yet
+    if semester == 6 and not subjects:
+        subjects = Subject.query.filter_by(semester=5, is_elective=True, is_active=True).all()
 
     return jsonify({"electives": [s.to_dict() for s in subjects]})
 

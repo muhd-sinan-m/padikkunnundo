@@ -499,6 +499,24 @@ def admin_subject_edit(subject_id: int):
     )
 
 
+@admin_bp.route("/subjects/<int:subject_id>/delete", methods=["POST"])
+@login_required
+@admin_required
+def admin_subject_delete(subject_id: int):
+    subject = db.session.get(Subject, subject_id)
+    if not subject:
+        abort(404)
+
+    subj_name = subject.subject_name
+    Mark.query.filter_by(subject_id=subject_id).delete(synchronize_session=False)
+    Enrollment.query.filter_by(subject_id=subject_id).delete(synchronize_session=False)
+    db.session.delete(subject)
+    db.session.commit()
+
+    flash(f"Subject '{subj_name}' deleted.", "success")
+    return redirect(url_for("admin.admin_subjects_list"))
+
+
 @admin_bp.route("/announcements")
 @login_required
 @admin_required
@@ -637,8 +655,8 @@ def admin_user_electives(user_id: int):
             available_subjects = (
                 Subject.query
                 .filter(Subject.is_elective == True, Subject.elective_group.like("pe_%"), Subject.is_active == True)
-                .filter((Subject.semester == sem) | (Subject.semester == 5))
-                .order_by(Subject.semester.desc(), Subject.subject_name.asc())
+                .filter(Subject.semester == sem)
+                .order_by(Subject.subject_name.asc())
                 .all()
             )
         else:
@@ -667,7 +685,8 @@ def admin_user_electives(user_id: int):
             return redirect(url_for("admin.admin_user_electives", user_id=user_id))
 
         if sem in (5, 6):
-            # Sem 5/6: expect exactly 3 elective IDs
+            # Sem 5 expects 3 electives; Sem 6 expects 2 electives
+            required_count = 2 if sem == 6 else 3
             new_ids_raw = request.form.getlist("elective_subject_ids")
             try:
                 new_ids = [int(x) for x in new_ids_raw]
@@ -675,8 +694,8 @@ def admin_user_electives(user_id: int):
                 flash("Invalid elective selection.", "error")
                 return redirect(url_for("admin.admin_user_electives", user_id=user_id))
 
-            if len(new_ids) != 3:
-                flash("Please select exactly 3 professional electives.", "error")
+            if len(new_ids) != required_count:
+                flash(f"Please select exactly {required_count} professional electives.", "error")
                 return redirect(url_for("admin.admin_user_electives", user_id=user_id))
 
             # Verify all IDs are valid professional elective subjects
@@ -685,7 +704,7 @@ def admin_user_electives(user_id: int):
                 Subject.elective_group.like("pe_%"),
                 Subject.is_elective == True,
             ).all()
-            if len(valid_subjects) != 3:
+            if len(valid_subjects) != required_count:
                 flash("One or more selected subjects are invalid.", "error")
                 return redirect(url_for("admin.admin_user_electives", user_id=user_id))
 
