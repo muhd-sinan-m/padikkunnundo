@@ -5,7 +5,7 @@ from functools import wraps
 from typing import Any
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for, current_app
-from sqlalchemy import func, case
+from sqlalchemy import func, case, tuple_
 from sqlalchemy.orm import joinedload
 
 from models import Announcement, AnnouncementRead, Enrollment, Feedback, Mark, Subject, User, db
@@ -760,33 +760,23 @@ def admin_user_electives(user_id: int):
     )
 
 
-def _do_rollover_user(user: User, core_subjects_cache: dict[int, list[Subject]] | None = None) -> None:
+def _do_rollover_bulk(users: list[User]) -> int:
     """
-    Smart rollover for one student.
+    Bulk smart rollover for a list of students in O(1) SQL round-trips.
 
-    Elective handling by transition:
-      Sem 1 → 2  carry lang_1_2   (clone enrollment, stay onboarded)
-      Sem 2 → 3  drop lang_1_2    (needs spec_3_4, set is_onboarded=False)
-      Sem 3 → 4  carry spec_3_4   (clone enrollment, stay onboarded)
-      Sem 4 → 5  drop spec_3_4    (needs pe_5, set is_onboarded=False)
-      Sem 5 → 6  carry pe_5       (clone enrollment, stay onboarded)
+    Replaces the per-student ORM loop (which triggered N+1 queries and
+    SQLAlchemy _autoflush() on every .delete(), causing 30s+ Gunicorn
+    worker timeouts on Render) with ~8 batched SQL statements.
     """
-    if user.semester is None or int(user.semester) >= 6:
-        return
+    eligible = [u for u in users if u.semester is not None and int(u.semester) < 6]
+    if not eligible:
+        return 0
 
-    old_sem = int(user.semester)
-    new_sem = old_sem + 1
+    eligible_ids = [u.id for u in eligible]
 
-    # Only elective group that CARRIES FORWARD (cloned to new sem)
-    # sem 1 → 2: lang_1_2 persists, student stays onboarded
     carry_group: dict[int, str] = {
         1: "lang_1_2",
     }
-    # Elective groups DROPPED at this boundary (student re-picks on next login)
-    # sem 2 → 3 : lang_1_2 done, pick spec_3_4 for the first time
-    # sem 3 → 4 : can change the spec_3_4 choice made in sem 3
-    # sem 4 → 5 : spec_3_4 done, pick pe_5 for the first time
-    # sem 5 → 6 : can change the pe_5 choice made in sem 5
     drop_group: dict[int, str] = {
         2: "lang_1_2",
         3: "spec_3_4",
@@ -794,96 +784,138 @@ def _do_rollover_user(user: User, core_subjects_cache: dict[int, list[Subject]] 
         5: "pe_5",
     }
 
-    user.semester = new_sem
+    # 1. Load all subjects once (~60 rows)
+    all_subjects = Subject.query.all()
+    subject_by_id: dict[int, Subject] = {s.subject_id: s for s in all_subjects}
+    core_by_sem: dict[int, list[Subject]] = defaultdict(list)
+    electives_by_sem_group: dict[tuple[int, str], list[Subject]] = defaultdict(list)
+    for s in all_subjects:
+        if not s.is_active:
+            continue
+        if not s.is_elective:
+            core_by_sem[s.semester].append(s)
+        elif s.elective_group:
+            electives_by_sem_group[(s.semester, s.elective_group)].append(s)
 
-    # Enroll in all core subjects for the new semester (cached per semester to avoid N+1 queries in bulk rollover)
-    if core_subjects_cache is not None and new_sem in core_subjects_cache:
-        core_subjects = core_subjects_cache[new_sem]
-    else:
-        core_subjects = Subject.query.filter_by(
-            semester=new_sem, is_elective=False, is_active=True
-        ).all()
-        if core_subjects_cache is not None:
-            core_subjects_cache[new_sem] = core_subjects
+    # 2. Batch-load all existing enrollments & marks for eligible students
+    existing_enr_rows = (
+        db.session.query(Enrollment.id, Enrollment.user_id, Enrollment.subject_id)
+        .filter(Enrollment.user_id.in_(eligible_ids))
+        .all()
+    )
+    existing_by_user: dict[int, set[int]] = defaultdict(set)
+    enr_rows_by_user: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for enr_id, uid, sid in existing_enr_rows:
+        existing_by_user[uid].add(sid)
+        enr_rows_by_user[uid].append((enr_id, sid))
 
-    # Batch-load existing enrollment subject_ids to avoid N+1 existence checks
-    # (was: 1 query per core subject inside the loop)
-    existing_subject_ids: set[int] = {
-        row[0]
-        for row in db.session.query(Enrollment.subject_id)
-        .filter_by(user_id=user.id)
+    existing_marks: set[tuple[int, int]] = {
+        (row[0], row[1])
+        for row in db.session.query(Mark.user_id, Mark.subject_id)
+        .filter(Mark.user_id.in_(eligible_ids))
         .all()
     }
 
-    for subj in core_subjects:
-        if subj.subject_id not in existing_subject_ids:
-            db.session.add(Enrollment(
-                user_id=user.id,
-                subject_id=subj.subject_id,
-                semester=new_sem,
-            ))
-            db.session.add(Mark(user_id=user.id, subject_id=subj.subject_id))
+    # 3. Compute all inserts, deletes, and user updates in memory (zero SQL inside loop)
+    enr_ids_to_delete: list[int] = []
+    mark_pairs_to_delete: list[tuple[int, int]] = []
+    new_enrollments: list[dict[str, Any]] = []
+    new_marks: list[dict[str, Any]] = []
 
-    if old_sem in drop_group:
-        # Remove old elective enrollments & marks — student will re-pick
-        group = drop_group[old_sem]
-        old_enrs = (
-            Enrollment.query
-            .filter_by(user_id=user.id)
-            .join(Subject)
-            .filter(Subject.is_elective == True, Subject.elective_group == group)
-            .all()
-        )
-        for enr in old_enrs:
-            Mark.query.filter_by(
-                user_id=user.id, subject_id=enr.subject_id
-            ).delete(synchronize_session=False)
-            db.session.delete(enr)
-        user.is_onboarded = False  # force re-onboarding to pick new elective
+    for u in eligible:
+        old_sem = int(u.semester)
+        new_sem = old_sem + 1
 
-    elif old_sem in carry_group:
-        # Carry forward elective enrollment(s) to the new semester
-        group = carry_group[old_sem]
-        carry_enrs = (
-            Enrollment.query
-            .filter_by(user_id=user.id)
-            .join(Subject)
-            .filter(Subject.is_elective == True, Subject.elective_group == group)
-            .all()
-        )
-        for enr in carry_enrs:
-            old_subj = db.session.get(Subject, enr.subject_id)
-            target_subj_id = enr.subject_id
+        user_set = existing_by_user[u.id]
+        u_enrs = enr_rows_by_user[u.id]
 
-            if old_subj:
-                # Look for a corresponding subject in the new semester under the same elective_group
-                # (e.g., matching "Spanish 2" for "Spanish 1", or matching language prefix)
-                sem_new_subjs = Subject.query.filter_by(
-                    semester=new_sem, is_elective=True, elective_group=group, is_active=True
-                ).all()
+        for subj in core_by_sem.get(new_sem, []):
+            if subj.subject_id not in user_set:
+                new_enrollments.append({
+                    "user_id": u.id,
+                    "subject_id": subj.subject_id,
+                    "semester": new_sem,
+                })
+                user_set.add(subj.subject_id)
+                if (u.id, subj.subject_id) not in existing_marks:
+                    new_marks.append({"user_id": u.id, "subject_id": subj.subject_id})
+                    existing_marks.add((u.id, subj.subject_id))
 
+        if old_sem in drop_group:
+            group = drop_group[old_sem]
+            for enr_id, sid in u_enrs:
+                subj = subject_by_id.get(sid)
+                if subj and subj.is_elective and subj.elective_group == group:
+                    enr_ids_to_delete.append(enr_id)
+                    mark_pairs_to_delete.append((u.id, sid))
+
+        elif old_sem in carry_group:
+            group = carry_group[old_sem]
+            sem_new_subjs = electives_by_sem_group.get((new_sem, group), [])
+            for enr_id, sid in u_enrs:
+                old_subj = subject_by_id.get(sid)
+                if not old_subj or not old_subj.is_elective or old_subj.elective_group != group:
+                    continue
+
+                target_subj_id = sid
                 base_name = old_subj.subject_name.replace("1", "").strip().lower()
-                matched = None
                 for s in sem_new_subjs:
                     s_base = s.subject_name.replace("2", "").strip().lower()
                     if s_base == base_name or s.subject_name.lower().startswith(base_name):
-                        matched = s
+                        target_subj_id = s.subject_id
                         break
 
-                if matched:
-                    target_subj_id = matched.subject_id
+                if target_subj_id not in user_set:
+                    new_enrollments.append({
+                        "user_id": u.id,
+                        "subject_id": target_subj_id,
+                        "semester": new_sem,
+                    })
+                    user_set.add(target_subj_id)
+                    if (u.id, target_subj_id) not in existing_marks:
+                        new_marks.append({"user_id": u.id, "subject_id": target_subj_id})
+                        existing_marks.add((u.id, target_subj_id))
 
-            exists = target_subj_id in existing_subject_ids
-            if not exists:
-                db.session.add(Enrollment(
-                    user_id=user.id,
-                    subject_id=target_subj_id,
-                    semester=new_sem,
-                ))
-                db.session.add(Mark(user_id=user.id, subject_id=target_subj_id))
-                existing_subject_ids.add(target_subj_id)  # keep set in sync
-        # Force rollover onboarding page for all rolled-over students
-        user.is_onboarded = False
+    # 4. Execute chunked bulk deletes, inserts & user updates (no_autoflush prevents premature ORM flushes)
+    chunk_size = 400
+    with db.session.no_autoflush:
+        for i in range(0, len(mark_pairs_to_delete), chunk_size):
+            chunk = mark_pairs_to_delete[i:i + chunk_size]
+            Mark.query.filter(
+                tuple_(Mark.user_id, Mark.subject_id).in_(chunk)
+            ).delete(synchronize_session=False)
+
+        for i in range(0, len(enr_ids_to_delete), chunk_size):
+            chunk = enr_ids_to_delete[i:i + chunk_size]
+            Enrollment.query.filter(
+                Enrollment.id.in_(chunk)
+            ).delete(synchronize_session=False)
+
+        for i in range(0, len(eligible_ids), chunk_size):
+            id_chunk = eligible_ids[i:i + chunk_size]
+            User.query.filter(User.id.in_(id_chunk)).update(
+                {
+                    User.semester: User.semester + 1,
+                    User.is_onboarded: False,
+                },
+                synchronize_session=False,
+            )
+
+    if new_enrollments:
+        db.session.bulk_insert_mappings(Enrollment, new_enrollments)
+    if new_marks:
+        db.session.bulk_insert_mappings(Mark, new_marks)
+
+    # Expire in-memory User instances so any post-call reads reflect the bulk UPDATE
+    for u in eligible:
+        db.session.expire(u)
+
+    return len(eligible)
+
+
+def _do_rollover_user(user: User, core_subjects_cache: dict[int, list[Subject]] | None = None) -> None:
+    """Smart rollover for one student (delegates to bulk implementation)."""
+    _do_rollover_bulk([user])
 
 
 
@@ -962,16 +994,15 @@ def admin_rollover_confirm():
         users = User.query.filter(
             User.id.in_(user_ids),
             User.semester.isnot(None),
+            User.semester < 6,
         ).all()
     else:
-        users = User.query.filter(User.semester.isnot(None)).all()
+        users = User.query.filter(
+            User.semester.isnot(None),
+            User.semester < 6,
+        ).all()
 
-    count = 0
-    core_cache: dict[int, list[Subject]] = {}
-    for u in users:
-        if u.semester is not None and int(u.semester) < 6:
-            _do_rollover_user(u, core_subjects_cache=core_cache)
-            count += 1
+    count = _do_rollover_bulk(users)
 
     db.session.commit()
     flash(f"Rollover completed for {count} student(s).", "success")
